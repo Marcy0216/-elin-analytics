@@ -205,12 +205,37 @@ def aggregate(db):
     except: db.rollback(); raise
     return n
 
+def watch_quantities(db,scope,history=True):
+    # Existing wish/rod event quantities plus indexed lookup of valid Jure water.
+    # No new DB schema, no raw-log re-import. A scope-specific WHERE excludes
+    # unknown installed state only for the two explicit placement views.
+    conditions={'all':'1','floor':"LOWER(TRIM(COALESCE(i.installed,''))) IN ('false','0')",
+                'installed':"LOWER(TRIM(COALESCE(i.installed,''))) IN ('true','1')"}
+    jure_from=" FROM items i JOIN valid_trials v USING(trial_id) JOIN floors f USING(trial_id) WHERE i.item_id='water_jure' AND "+conditions[scope]
+    if scope=='all':
+        hours="SELECT gid,SUBSTR(COALESCE(utc,''),1,13)||':00Z' AS hour, SUM(CASE WHEN target='wish' THEN units ELSE 0 END) AS wish, SUM(CASE WHEN target='rod' THEN units ELSE 0 END) AS rod,0 AS jure FROM events GROUP BY gid,2"
+        args=()
+    else:
+        hours="SELECT gid,hour,SUM(CASE WHEN target='wish' THEN units ELSE 0 END), SUM(CASE WHEN target='rod' THEN units ELSE 0 END),0 FROM placement_events WHERE scope=? GROUP BY gid,hour"
+        # Explicit column names required in the outer UNION for both branches.
+        args=(scope,)
+    hourly_sql = ("WITH watch_hour(gid,hour,wish,rod,jure) AS ("+hours+
+        " UNION ALL SELECT v.gid,SUBSTR(COALESCE(f.utc,''),1,13)||':00Z',0,0,SUM(i.unit_count)"+
+        jure_from+" GROUP BY v.gid,2) SELECT gid,hour,SUM(wish),SUM(rod),SUM(jure) FROM watch_hour GROUP BY gid,hour ORDER BY hour,gid")
+    hourly=[list(r) for r in db.execute(hourly_sql,args)]
+    jure_history=[list(r) for r in db.execute(
+        "SELECT v.gid,f.utc,'jure',SUM(i.unit_count)"+jure_from+
+        " GROUP BY i.trial_id ORDER BY f.utc DESC,i.trial_id LIMIT 500")] if history else []
+    return hourly,jure_history
+
 def export(db,out,limit=20,history=True):
     cohorts=[]
     for r in db.execute('SELECT * FROM cohorts ORDER BY gid'):
         cohorts.append({'id':r['gid'],**json.loads(r['dims']),'label':r['label'],'floors':r['floors'],'objects':r['objects'],'units':r['units']})
     data={'version':2,'demo':False,'updated':dt.datetime.now(dt.timezone.utc).isoformat(),'cohorts':cohorts,'stats':[list(r) for r in db.execute('SELECT * FROM stats ORDER BY gid,kind,item_id,spell_id')],'hours':[list(r) for r in db.execute('SELECT * FROM hours ORDER BY hour,gid')],'history':[list(r) for r in db.execute('SELECT gid,utc,target,units FROM events ORDER BY utc DESC LIMIT 500')] if history else [],'history_enabled':history,'pending':db.execute('SELECT COUNT(*) FROM pending').fetchone()[0]}
     # Same v2 JSON row contract; the distinct effect kind avoids altering wish/book counts.
+    data['quantity_targets']=['wish','rod','jure']
+    data['hour_units'],data['jure_history']=watch_quantities(db,'all',history)
     data['effect_details']=1
     data['stats'].extend(effect_export(db,'all'))
     # Publish only aggregates, not individual installed-state records.
@@ -227,6 +252,7 @@ def export(db,out,limit=20,history=True):
                 'SELECT gid,utc,target,units FROM placement_events WHERE scope=? ORDER BY utc DESC,trial_id,target LIMIT 500',(scope,))] if history else [],
         }
         data['placement'][scope]['stats'].extend(effect_export(db,scope))
+        data['placement'][scope]['hour_units'],data['placement'][scope]['jure_history']=watch_quantities(db,scope,history)
     out=Path(out)
     if out.exists():
         try:

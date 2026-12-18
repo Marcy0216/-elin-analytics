@@ -3,3 +3,35 @@
 .placement-filter{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:14px 0;padding:12px;background:var(--soft);border:1px solid var(--line);border-radius:9px}.placement-filter label{width:min(100%,320px);font-weight:600}.placement-filter select{font-weight:600;width:100%}.placement-filter p{margin:0 0 5px;flex:1 1 230px}.placement-filter select:disabled{opacity:.65}@media(max-width:650px){.placement-filter label{width:100%}.placement-filter p{margin:0}}
 
 .watch-metrics{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;row-gap:4px;margin:10px 0 8px;padding:8px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:13px}.watch-metrics dt{color:var(--muted)}.watch-metrics dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}.compare-value{font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}#comparison .barrow{grid-template-columns:minmax(70px,1fr) minmax(45px,2fr) minmax(85px,auto)}@media(max-width:650px){#comparison .barrow{grid-template-columns:minmax(65px,1fr) minmax(35px,1fr) minmax(75px,auto)}}
+
+/* Table-first dashboard: keep the original palette and table styling. */
+.list-actions,.table-options{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap}
+.table-options{margin:6px 0 10px}
+.table-options label{flex-direction:row;align-items:center;gap:6px;cursor:pointer}
+.table-options input{accent-color:var(--accent);margin:0}
+.filter-details{margin:8px 0 12px}
+.filter-details>summary,.secondary-panel>summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+.filter-details>summary{font-size:13px;color:var(--muted)}
+.secondary-panel[open]>summary{margin-bottom:12px}
+.list-scroll{margin-top:6px}
+.list-scroll:not(.show-reference) .reference-col{display:none}
+.list-scroll td:nth-child(3){font-weight:700}
+.list-scroll td button.secondary{padding:1px 6px;margin-top:3px;font-size:11px}
+.list-note{margin:10px 0 0}
+#scope{font-weight:600;margin-top:8px}
+#placement:disabled{opacity:.65}
+@media(max-width:650px){.list-scroll th,.list-scroll td{padding:7px 8px}.list-scroll td:nth-child(2){min-width:134px}.list-actions{gap:6px}.list-actions button{padding:5px 8px;font-size:12px}.table-options{gap:8px 12px}}
+
+/* Independent watch table above the searchable list. */
+.watch-panel h2{margin:0 0 8px}
+.watch-scroll{max-height:none}
+.watch-scroll th:first-child,.watch-scroll td:first-child{text-align:left;white-space:normal;min-width:134px}
+.watch-scroll th:nth-child(2),.watch-scroll td:nth-child(2){text-align:right;white-space:nowrap;min-width:0}
+.watch-scroll td:nth-child(2){font-weight:700}
+.watch-scroll td:nth-child(3){font-weight:400}
+.shared-controls{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.shared-filter-row{display:flex;gap:10px 16px;align-items:flex-end;flex-wrap:wrap}
+.shared-filter-row>label{min-width:152px}
+.shared-filter-row>.table-options{margin:0 0 8px}
+.shared-filter-row #reset{padding:5px 8px;font-size:12px}
+@media(max-width:650px){.watch-scroll td:nth-child(2){min-width:0}.watch-scroll td:first-child{min-width:134px}.shared-filter-row{gap:6px 12px}.shared-filter-row>label{min-width:135px}.shared-controls .list-note{font-size:11px}}

@@ -160,4 +160,39 @@ class Test(unittest.TestCase):
                     hit=next(r for r in csv.DictReader(f) if r['kind']=='effect' and r['item_id']=='scroll_random' and r['spell_id']=='8200')
                 self.assertEqual(hit['total_units'],'16')
 
+    def test_jure_quantities_and_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);logs=p/'logs';logs.mkdir();state=p/'state';out=p/'data.json'
+            def write(kind,fields,rows,part=1):
+                with (logs/f'{kind}_{part:06}.csv').open('w',encoding='utf-8',newline='') as f:
+                    w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(rows)
+            def floor(t,seq,n,u,w=0,r=0):
+                return dict(trial_id=t,session_id='session',trial_seq=seq,utc=f'2026-12-17T0{seq}:00:00Z',zone_id='void',zone_name='すくつ',floor_lv=-5,danger_lv=55,biome='Dungeon',total_objects=n,total_units=u,wish_books=w,wish_rods=r)
+            def item(t,seq,k,id,n,installed='False',spell=None):
+                return dict(trial_id=t,session_id='session',trial_seq=seq,item_seq=k,item_id=id,unit_count=n,item_name_jp=id,installed=installed,spell_id=spell)
+            write('floors',FLOOR_FIELDS,[floor('a',1,6,20,2,1),floor('b',2,1,4),floor('pending',3,2,9)])
+            write('items',ITEM_FIELDS,[item('a',1,1,'water_jure',3),item('a',1,2,'water_jure',4,'0'),item('a',1,3,'water_jure',8,'True'),item('a',1,4,'water_jure',2,''),item('a',1,5,'372',2,spell=8390),item('a',1,6,'rod_wish',1),item('b',2,1,'water_jure',4),item('pending',3,1,'water_jure',5)])
+            self.assertEqual(update(logs,state,out,20,True),2)
+            d=json.loads(out.read_text())
+            self.assertEqual(d['quantity_targets'],['wish','rod','jure'])
+            def scope(d,k):return d if k=='all' else d['placement'][k]
+            def sums(d,k):
+                return [sum(row[i] for row in scope(d,k)['hour_units']) for i in (2,3,4)]
+            self.assertEqual(sums(d,'all'),[2,1,21])
+            self.assertEqual(sums(d,'floor'),[2,1,11])
+            self.assertEqual(sums(d,'installed'),[0,0,8])
+            self.assertEqual([r[3] for r in d['jure_history']],[4,17])
+            self.assertEqual([r[3] for r in d['placement']['floor']['jure_history']],[4,7])
+            self.assertEqual([r[3] for r in d['placement']['installed']['jure_history']],[8])
+            self.assertEqual(update(logs,state,out,20,True),0)
+            self.assertEqual(json.loads(out.read_text()),d)
+            write('items',ITEM_FIELDS,[item('pending',3,2,'water_jure',4)],part=2)
+            self.assertEqual(update(logs,state,out,20,True),1)
+            d=json.loads(out.read_text());self.assertEqual(sums(d,'all'),[2,1,30]);self.assertEqual(sums(d,'floor'),[2,1,20])
+            self.assertEqual(update(logs,state,out,20,False),0)
+            private=json.loads(out.read_text())
+            self.assertEqual(sums(private,'all'),[2,1,30])
+            self.assertEqual(private['jure_history'],[])
+            self.assertEqual(private['placement']['floor']['jure_history'],[])
+
 if __name__=='__main__': unittest.main()
