@@ -5,6 +5,7 @@ import csv
 import sqlite3
 import sys
 from pathlib import Path
+from effect_details import ensure_catalog
 
 FLOOR_FIELDS = ['trial_id', 'session_id', 'trial_seq', 'utc', 'local_time', 'game_version', 'map_version', 'zone_id', 'zone_name', 'zone_type', 'zone_uid', 'floor_lv', 'danger_lv', 'content_lv', 'biome', 'map_seed', 'map_size', 'width', 'height', 'room_count', 'pc_lv', 'pc_fame', 'domains', 'use_domain', 'lv_mod', 'game_debug', 'prebuilt_bp', 'generate_calls', 'total_objects', 'total_units', 'spellbooks', 'wish_books', 'wish_rods']
 ITEM_FIELDS = ['trial_id', 'session_id', 'trial_seq', 'item_seq', 'item_id', 'item_uid', 'item_name_jp', 'display_name', 'trait', 'category', 'unit_count', 'ref_val', 'ref_card', 'ref_name', 'spell_id', 'spell_name_jp', 'spell_alias', 'spell_lv', 'spell_chance', 'gen_lv', 'lv', 'rarity', 'rarity_value', 'quality', 'quality_lv', 'enc_lv', 'blessed_state', 'material_id', 'material_name_jp', 'idt_state', 'identified', 'charges', 'x', 'z', 'installed', 'masked', 'npc_property']
@@ -94,6 +95,7 @@ def summarize(db, folder, groups, uid):
     db.execute('CREATE TEMP TABLE grouped AS SELECT '+cols+', COUNT(*) AS n FROM selected GROUP BY '+cols)
     db.execute('CREATE TEMP TABLE trial_group AS SELECT s.trial_id,g.rowid AS gid FROM selected s JOIN grouped g ON '+ ' AND '.join(f's."{k}" IS g."{k}"' for k in groups))
     db.execute('CREATE UNIQUE INDEX temp.trial_group_idx ON trial_group(trial_id)')
+    ensure_catalog(db)
     # per-floor presence is distinct from count of stacks or units.
     db.executescript("""
     CREATE TEMP TABLE hits AS
@@ -104,6 +106,9 @@ def summarize(db, folder, groups, uid):
     UNION ALL
     SELECT tg.gid,'spell',i.item_id,CAST(i.spell_id AS TEXT),MAX(i.item_name_jp),MAX(i.spell_name_jp),MAX(i.spell_alias),COUNT(DISTINCT i.trial_id),COUNT(*),SUM(i.unit_count)
     FROM trial_group tg JOIN valid_items i USING(trial_id) WHERE i.spell_id IS NOT NULL GROUP BY tg.gid,i.item_id,i.spell_id
+    UNION ALL
+    SELECT tg.gid,'effect',i.item_id,i.effect_id,MAX(i.item_name_jp),MAX(i.effect_name_jp),MAX(i.effect_alias),COUNT(DISTINCT i.trial_id),COUNT(*),SUM(i.unit_count)
+    FROM trial_group tg JOIN valid_effect_items i USING(trial_id) GROUP BY tg.gid,i.item_id,i.effect_id
     UNION ALL
     SELECT tg.gid,'all_spellbooks','','','魔法書（全種）','','',COUNT(DISTINCT i.trial_id),COUNT(*),SUM(i.unit_count)
     FROM trial_group tg JOIN valid_items i USING(trial_id) WHERE i.spell_id IS NOT NULL GROUP BY tg.gid;

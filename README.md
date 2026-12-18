@@ -1,10 +1,63 @@
-# Elin Analytics v2.1（設置状態・個数基準の入手効率）
+# Elin Analytics v2.2（巻物・杖・ポーション等の効果別集計）
 
 ExtendedDetector 詳細デバッグ v2 のCSVを読み取り、スマホで閲覧できる静的サイトとPC用SQL分析画面を提供します。Elin本体やMODの変更は不要です。Python標準ライブラリのみ使用（Python 3.10以降推奨）。外部CDNも不要。
 
+## v2.2 更新手順（すでにGitHub Pages運用中の方向け）
+
+この差分ZIPには更新対象のソースのみを含みます。既存の `docs/data.json`、
+`settings.json`、`private/analytics.sqlite3`、元CSV、Git履歴は上書き・削除しません。
+ExtendedDetector v2のMODはそのまま利用できます。
+
+1. AutoPublish、UpdateOnce、AutoUpdateLocal等の集計バッチを停止する。
+   念のため現在の作業フォルダ、特に private をバックアップする。
+2. このZIPを既存のGit作業フォルダ（例 D:/-elin-analytics）へ展開・上書きする。
+3. `UpdateOnce.bat` を実行する。初回は既存SQLiteの全有効フロアから
+   効果別集計を自動的に再構築する。処理中の進捗を確認し、完了まで待つ。
+   生データ・既存の魔法書・願い・設置状態集計は変更しない。
+4. `StartDashboard.bat` を開き、アイテム検索の「種類」で
+   「巻物・杖・薬などの効果別」を選択する。必要なら「床落ちのみ」を選択。
+   個別行の「比較」ボタンで条件別比較の対象を変更できる。
+5. PowerShellで以下を実行し、公開する（GitHub側の設定変更は不要）。
+
+```powershell
+cd D:/-elin-analytics
+git add analytics.py schema_v2.py effect_details.py effect_elements.json test_analytics.py README.md docs/index.html docs/app.js docs/data.json
+git status --short
+git commit -m "Elin Analytics v2.2 effect breakdown"
+git push
+```
+
+ステージ対象に private、CSV、settings.json が含まれていないことを確認。
+デプロイ完了後、スマホで公開ページを再読み込み。
+以後は従来どおり AutoPublish.bat で更新できます。
+
+### 効果別の仕組み
+
+- v2ログの `ref_val` をElement IDとして使用するのは、ゲームの
+  TraitScrollRandom、TraitRodRandom、TraitPotionRandom、TraitPerfume、および
+  対応する既知のアイテムIDに限る。剥製などの ref_val は効果とみなさない。
+- 魔法書の既存 `spell_id` 集計はそのまま維持。願いの魔法書・杖の集計も変えない。
+- 効果別行は `kind=effect`、既存のJSON/CSVの `spell_id` 列には効果のElement IDを格納。
+  アイテム合計（kind=item）と効果別（kind=effect）は重複するので合算しない。
+  それぞれの効果で出現フロア数、スタック数、総個数、個数基準の効率を算出する。
+- Element名とaliasは同じIDのログに記録済みならその値を優先し、それ以外は同梱の
+  `effect_elements.json`（EA 23.365のS/R/P/F対象Elementの参照表）の名称を使う。
+  元データ: https://github.com/pocke/elin-chara-viewer/blob/master/db/EA%2023.365/elements.csv
+  別バージョンやMODのElementで名称が変わっている場合は表示と実際の名称が異なることがある。
+  参照表にないIDは「Element #ID」、未記録等は「効果不明」として別に集計し、
+  過去の未記録IDを推定で補わない。
+- v2.1 DBの `effect_stats` がなければ初回のみ原子的に再構築し、以後は差分更新。
+  中断した場合は次回のUpdateOnceで再試行する。既存DBの削除やCSVの再取り込みは不要。
+- PC限定SQLの `valid_effect_items` ビューと「巻物・杖・薬などの効果別」プリセット、
+  スタンドアロンの schema_v2.py のCSV集計も新しい効果別項目に対応。
+- 未更新の古い公開JSONも引き続き表示できる。効果別が表示されない場合はPCで
+  更新を実行し docs/data.json を公開する。
+
+---
+
 ## 完全版の使い方（GitHub Pages準備済みの場合）
 
-このZIPはWebアプリの全ソース、Python集計処理、Windows用バッチ、空の公開JSONを含む完全版です。差分ZIPは不要です。ExtendedDetector 詳細デバッグ v2 のMODは別途ゲーム側に導入済みのものを使います。
+以下は旧版の完全版を新規セットアップする場合の補足です。v2.2差分更新では上記の手順だけを実施してください。ExtendedDetector 詳細デバッグ v2 のMODは別途ゲーム側に導入済みのものを使います。
 
 ### 0. 既存データを保護する
 
@@ -69,14 +122,14 @@ D:/SteamLibrary/steamapps/common/Elin/BepInEx/config/ExtendedDetector.Debug/v2/
 作業フォルダでPowerShellを開き、次を実行します。全てを無条件追加する git add . は使わず、公開するファイルを明示します。
 
 ```powershell
-git add .gitignore README.md analytics.py schema_v2.py local_server.py test_analytics.py settings.example.json Setup.bat UpdateOnce.bat StartDashboard.bat AutoPublish.bat AutoUpdateLocal.bat PublishOnce.bat docs/index.html docs/style.css docs/app.js docs/data.json docs/.nojekyll
+git add .gitignore README.md analytics.py schema_v2.py effect_details.py effect_elements.json local_server.py test_analytics.py settings.example.json Setup.bat UpdateOnce.bat StartDashboard.bat AutoPublish.bat AutoUpdateLocal.bat PublishOnce.bat docs/index.html docs/style.css docs/app.js docs/data.json docs/.nojekyll
 git status --short
 ```
 
 settings.json、private、CSV、SQLiteなどが追加されていないこと、無関係の変更がステージされていないことを確認してから:
 
 ```powershell
-git commit -m "Install Elin Analytics v2.1"
+git commit -m "Install Elin Analytics v2.2"
 git push -u origin main
 ```
 
@@ -138,7 +191,7 @@ GitHub Pagesの Settings → Pages → Build and deployment が Deploy from a br
 
 ```powershell
 git init -b main
-git add .gitignore README.md analytics.py schema_v2.py local_server.py test_analytics.py settings.example.json Setup.bat UpdateOnce.bat StartDashboard.bat AutoPublish.bat AutoUpdateLocal.bat PublishOnce.bat docs
+git add .gitignore README.md analytics.py schema_v2.py effect_details.py effect_elements.json local_server.py test_analytics.py settings.example.json Setup.bat UpdateOnce.bat StartDashboard.bat AutoPublish.bat AutoUpdateLocal.bat PublishOnce.bat docs
 git status --short
 git commit -m "Initial Elin Analytics"
 git remote add origin https://github.com/YOUR_NAME/elin-analytics.git
@@ -158,7 +211,7 @@ git push -u origin main
 - 検索、並べ替え、お気に入り、CSV出力、条件別比較、時間帯別推移、集計対象ごとの願いの直近500件の公開履歴（画面では条件に合う最新100件）。
 - ローカルSQL画面：品質、素材、座標のヒートマップ、願いの詳細等のプリセットと任意の読み取りSQL。最大1000結果行・20秒程度のクエリ制限（長時間検索は中断）。
 - 公開画面には品質・素材・座標など生データの任意集計はありません。PC側のSQLで分析できます。出現が一度もない一般アイテムは一覧に含まれません（願い2種と魔法書全種はゼロでも表示）。
-- v2の魔法IDは魔法書のみ。杖は item_id = rod_wish で集計。出現率の分母は完全な生成フロアだけ。宝箱内・NPC所持品・生成されなかったものは対象外。
+- ログの魔法IDは主に魔法書。巻物・魔法杖・ランダムポーション・香水は効果ID（ref_val）から独立集計。願いの杖は item_id = rod_wish で集計。出現率の分母は完全な生成フロアだけ。宝箱内・NPC所持品・生成されなかったものは対象外。
 - `private/analytics.sqlite3` は集計用DBと全ての取り込み済み生データを保持します。`valid_floors`, `valid_items` は完全な試行のみ。`floors`, `items` は不完全な試行を含む生データです。元CSVは削除・変更しません。
 
 ## 大容量と注意事項

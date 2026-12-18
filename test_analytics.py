@@ -93,4 +93,71 @@ class Test(unittest.TestCase):
             with self.assertRaises(ValueError): update(logs,state,out,0,True)
             self.assertEqual(out.read_bytes(),before)
 
+    def test_effects_backfill_and_incremental(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp); logs=p/'logs'; logs.mkdir(); state=p/'state'; out=p/'data.json'
+            def write(kind,fields,data,part=1):
+                with (logs/f'{kind}_{part:06}.csv').open('w',encoding='utf-8',newline='') as f:
+                    w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows(data)
+            def floor(t,seq,n,u,w=0):
+                return dict(trial_id=t,session_id='session',trial_seq=seq,utc=f'2026-12-17T0{seq}:00:00Z',zone_id='void',zone_name='すくつ',floor_lv=-5,danger_lv=55,total_objects=n,total_units=u,wish_books=w,wish_rods=0)
+            def item(t,seq,k,id,n,ref=None,trait='',installed='False',spell=None,spell_name='',alias=''):
+                return dict(trial_id=t,session_id='session',trial_seq=seq,item_seq=k,item_id=id,unit_count=n,item_name_jp=id,ref_val=ref,trait=trait,installed=installed,spell_id=spell,spell_name_jp=spell_name,spell_alias=alias)
+            # Multiple stacks and placements, unknown effect, unknown placement,
+            # normal spellbook, unrelated refVal, and custom item with known trait.
+            batch=[item('a',1,1,'scroll_random',2,8200,'TraitScrollRandom'),
+                   item('a',1,2,'scroll_random',3,8200,'ScrollRandom','0'),
+                   item('a',1,3,'scroll_random',4,8200,'','True'),
+                   item('a',1,4,'rod_random',1,8200),
+                   item('a',1,5,'1163',5,8400),
+                   item('a',1,6,'perfume',2,999999),
+                   item('a',1,7,'scroll_random',1,0),
+                   item('a',1,8,'figure',2,8200),
+                   item('a',1,9,'372',1,8390,'TraitSpellbookRandom',spell=8390,spell_name='願い',alias='SpWish'),
+                   item('a',1,10,'mod_scroll',1,8250,'TraitScrollRandom','')]
+            write('floors',FLOOR_FIELDS,[floor('a',1,len(batch),sum(i['unit_count'] for i in batch),1),floor('b',2,2,8),floor('pending',3,1,1)])
+            batch2=[item('b',2,1,'scroll_random',6,8200),item('b',2,2,'scroll_random',2,8250)]
+            write('items',ITEM_FIELDS,batch+batch2)
+            self.assertEqual(update(logs,state,out,20,True),2)
+            data=json.loads(out.read_text())
+            def row(d,scope,id,effect):
+                rows=d['stats'] if scope=='all' else d['placement'][scope]['stats']
+                return next((r for r in rows if r[1:4]==['effect',id,effect]),None)
+            self.assertEqual(row(data,'all','scroll_random','8200')[7:],[2,4,15])
+            self.assertEqual(row(data,'floor','scroll_random','8200')[7:],[2,3,11])
+            self.assertEqual(row(data,'installed','scroll_random','8200')[7:],[1,1,4])
+            self.assertEqual(row(data,'all','scroll_random','8200')[5:7],['テレポート','SpTeleport'])
+            self.assertEqual(row(data,'all','scroll_random','unknown')[7:],[1,1,1])
+            self.assertEqual(row(data,'all','perfume','999999')[5],'Element #999999')
+            self.assertIsNone(row(data,'all','figure','8200'))
+            self.assertIsNone(row(data,'all','372','8390'))
+            self.assertEqual(row(data,'all','mod_scroll','8250')[7:],[1,1,1])
+            self.assertIsNone(row(data,'floor','mod_scroll','8250'))
+            self.assertEqual(next(r for r in data['stats'] if r[1:4]==['watch','','books'])[9],1)
+            self.assertEqual(next(r for r in data['stats'] if r[1:4]==['watch','','wish'])[9],1)
+            self.assertEqual(data['pending'],1)
+            # Re-create the actual v2.1 state without its new effect tables.
+            # Rebuild must not re-read CSV or alter any unrelated aggregate.
+            with connect(state/'analytics.sqlite3') as db:
+                db.execute('DROP VIEW valid_effect_items')
+                db.execute('DROP TABLE effect_stats')
+                db.execute('DROP TABLE effect_catalog')
+            self.assertEqual(update(logs,state,out,20,True),0)
+            self.assertEqual(json.loads(out.read_text()),data)
+            # Pending floor completes; effect summary adds one distinct hit/stack.
+            write('items',ITEM_FIELDS,[item('pending',3,1,'scroll_random',1,8200)],part=2)
+            self.assertEqual(update(logs,state,out,20,True),1)
+            updated=json.loads(out.read_text())
+            self.assertEqual(row(updated,'all','scroll_random','8200')[7:],[3,5,16])
+            self.assertEqual(row(updated,'floor','scroll_random','8200')[7:],[3,4,12])
+            self.assertEqual(update(logs,state,out,20,True),0)
+            self.assertEqual(json.loads(out.read_text()),updated)
+            with connect(state/'analytics.sqlite3') as db:
+                self.assertEqual(db.execute("SELECT SUM(unit_count) FROM valid_effect_items WHERE item_id='scroll_random' AND effect_id='8200'").fetchone()[0],16)
+                from schema_v2 import summarize
+                summarize(db,logs,['zone_id'],None)
+                with (logs/'summary_export'/'summary_000001.csv').open(encoding='utf-8-sig',newline='') as f:
+                    hit=next(r for r in csv.DictReader(f) if r['kind']=='effect' and r['item_id']=='scroll_random' and r['spell_id']=='8200')
+                self.assertEqual(hit['total_units'],'16')
+
 if __name__=='__main__': unittest.main()

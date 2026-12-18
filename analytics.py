@@ -2,6 +2,7 @@
 import argparse, csv, datetime as dt, hashlib, json, os, sqlite3, subprocess, time
 from pathlib import Path
 from schema_v2 import FLOOR_FIELDS, ITEM_FIELDS, FLOOR_INTS, ITEM_INTS, create_table
+from effect_details import init_effects, aggregate_effects, effect_export
 ROOT=Path(__file__).resolve().parent
 DIMS=['game_version','zone_id','zone_type','floor_lv','danger_lv','content_lv','biome','domains','use_domain','prebuilt_bp','game_debug','lv_mod']
 WATCH={'wish':'願いの魔法書','rod':'願いの杖'}
@@ -76,7 +77,7 @@ def aggregate_placement(db):
         WHERE i.item_id='rod_wish' GROUP BY i.scope,i.trial_id""")
     db.execute('DROP TABLE temp.scoped')
 
-def init(db):
+def init_placement(db):
     init_base(db)
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='placement_stats'").fetchone():
         return
@@ -111,6 +112,10 @@ def init(db):
         db.rollback()
         raise
 
+
+def init(db):
+    init_placement(db)
+    init_effects(db)
 
 def fingerprint(path):
     with path.open('rb') as f: return hashlib.sha256(f.readline()).hexdigest()
@@ -193,7 +198,9 @@ def aggregate(db):
         db.execute('''INSERT INTO hours SELECT r.gid,r.hour,COUNT(*),SUM(CASE WHEN f.wish_books>0 THEN 1 ELSE 0 END),SUM(CASE WHEN f.wish_rods>0 THEN 1 ELSE 0 END) FROM ready r JOIN floors f USING(trial_id) GROUP BY r.gid,r.hour ON CONFLICT(gid,hour) DO UPDATE SET floors=floors+excluded.floors,wish=wish+excluded.wish,rod=rod+excluded.rod''')
         db.execute("INSERT INTO events SELECT r.gid,f.utc,r.trial_id,'wish',f.wish_books FROM ready r JOIN floors f USING(trial_id) WHERE f.wish_books>0")
         db.execute("INSERT INTO events SELECT r.gid,f.utc,r.trial_id,'rod',f.wish_rods FROM ready r JOIN floors f USING(trial_id) WHERE f.wish_rods>0")
-        if n: aggregate_placement(db)
+        if n:
+            aggregate_placement(db)
+            aggregate_effects(db)
         db.execute('INSERT INTO valid_trials SELECT trial_id,gid FROM ready'); db.execute('DELETE FROM pending WHERE trial_id IN (SELECT trial_id FROM valid_trials)'); db.commit()
     except: db.rollback(); raise
     return n
@@ -203,6 +210,9 @@ def export(db,out,limit=20,history=True):
     for r in db.execute('SELECT * FROM cohorts ORDER BY gid'):
         cohorts.append({'id':r['gid'],**json.loads(r['dims']),'label':r['label'],'floors':r['floors'],'objects':r['objects'],'units':r['units']})
     data={'version':2,'demo':False,'updated':dt.datetime.now(dt.timezone.utc).isoformat(),'cohorts':cohorts,'stats':[list(r) for r in db.execute('SELECT * FROM stats ORDER BY gid,kind,item_id,spell_id')],'hours':[list(r) for r in db.execute('SELECT * FROM hours ORDER BY hour,gid')],'history':[list(r) for r in db.execute('SELECT gid,utc,target,units FROM events ORDER BY utc DESC LIMIT 500')] if history else [],'history_enabled':history,'pending':db.execute('SELECT COUNT(*) FROM pending').fetchone()[0]}
+    # Same v2 JSON row contract; the distinct effect kind avoids altering wish/book counts.
+    data['effect_details']=1
+    data['stats'].extend(effect_export(db,'all'))
     # Publish only aggregates, not individual installed-state records.
     data['placement']={}
     for scope in PLACEMENTS:
@@ -216,6 +226,7 @@ def export(db,out,limit=20,history=True):
             'history':[list(r) for r in db.execute(
                 'SELECT gid,utc,target,units FROM placement_events WHERE scope=? ORDER BY utc DESC,trial_id,target LIMIT 500',(scope,))] if history else [],
         }
+        data['placement'][scope]['stats'].extend(effect_export(db,scope))
     out=Path(out)
     if out.exists():
         try:
