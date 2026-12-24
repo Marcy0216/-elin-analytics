@@ -2,5 +2,6 @@
   "log_folder": "D:/SteamLibrary/steamapps/common/Elin/BepInEx/config/ExtendedDetector.Debug/v2",
   "interval_seconds": 900,
   "max_json_mib": 20,
-  "publish_history": true
+  "publish_history": true,
+  "public_hour_days": 0
 }

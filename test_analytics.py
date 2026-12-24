@@ -195,4 +195,102 @@ class Test(unittest.TestCase):
             self.assertEqual(private['jure_history'],[])
             self.assertEqual(private['placement']['floor']['jure_history'],[])
 
+    def test_shrines_backfill_and_incremental(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp); logs=p/'logs'; logs.mkdir(); state=p/'state'; out=p/'data.json'
+            def write(kind,fields,rows,part=1):
+                with (logs/f'{kind}_{part:06}.csv').open('w',encoding='utf-8',newline='') as f:
+                    w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows(rows)
+            def floor(t,seq,items):
+                return dict(trial_id=t,session_id='session',trial_seq=seq,utc=f'2026-12-24T0{seq}:00:00Z',zone_id='void',zone_name='すくつ',floor_lv=-5,danger_lv=55,biome='Dungeon',total_objects=len(items),total_units=sum(i['unit_count'] for i in items),wish_books=0,wish_rods=0)
+            def item(t,seq,k,name,n,ref=0,installed='True',id='statue_power'):
+                return dict(trial_id=t,session_id='session',trial_seq=seq,item_seq=k,item_id=id,unit_count=n,item_name_jp='祠',display_name=(f'<b>{name}</b> <color=#888888>(UID:{172215552+seq*100+k})</color>' if name!='祠' else name),ref_val=ref,installed=installed,material_name_jp='石')
+            iron='★祠《鉄の槌》'; gold='★祠《金の槌》'; other='★祠《休息》'
+            a=[item('a',1,1,iron,2),item('a',1,2,iron,3,installed='1'),
+               item('a',1,3,iron,4,installed='False'),item('a',1,4,gold,1),
+               item('a',1,5,other,1,1),item('a',1,6,'祠',2,None,''),
+               item('a',1,7,iron,5,id='statue_god')]
+            b=[item('b',2,1,iron,2)]
+            pending=[item('c',3,1,iron,1)]
+            write('floors',FLOOR_FIELDS,[floor('a',1,a),floor('b',2,b),floor('c',3,pending)])
+            write('items',ITEM_FIELDS,a+b)
+            self.assertEqual(update(logs,state,out,20,True),2)
+            d=json.loads(out.read_text())
+            self.assertEqual(d['shrine_details'],2)
+            self.assertEqual(d['pending'],1)
+            def rows(d,scope):
+                return d['stats'] if scope=='all' else d['placement'][scope]['stats']
+            def variant(d,scope,key):
+                return next((r for r in rows(d,scope) if r[1:4]==['shrine','statue_power',key]),None)
+            self.assertEqual(variant(d,'all','0:'+iron)[4:],[iron,'','ref_val=0',2,4,11])
+            self.assertEqual(variant(d,'installed','0:'+iron)[7:],[2,3,7])
+            self.assertEqual(variant(d,'floor','0:'+iron)[7:],[1,1,4])
+            self.assertEqual(variant(d,'all','0:'+gold)[7:],[1,1,1])
+            self.assertEqual(variant(d,'all','1:'+other)[7:],[1,1,1])
+            self.assertEqual(variant(d,'all','unknown:祠')[4],'祠（詳細名不明）')
+            self.assertIsNone(variant(d,'floor','unknown:祠'))
+            self.assertIsNone(variant(d,'installed','unknown:祠'))
+            for scope in ('all','floor','installed'):
+                rr=rows(d,scope)
+                base=next(r for r in rr if r[1:3]==['item','statue_power'])
+                detail=[r for r in rr if r[1]=='shrine']
+                self.assertEqual(base[8:],[sum(r[k] for r in detail) for k in (8,9)])
+                self.assertTrue(all(r[2]=='statue_power' for r in detail))
+            # An interrupted v2.6 -> v2.7 migration must roll back completely.
+            from unittest.mock import patch
+            with connect(state/'analytics.sqlite3') as db:
+                cursors=[tuple(r) for r in db.execute('SELECT * FROM cursors ORDER BY path')]
+                db.execute('DROP VIEW valid_shrine_items')
+                db.execute('DROP TABLE shrine_stats_v2')
+                db.execute('DROP TABLE shrine_names')
+                # Construct the v2.7 raw-name aggregate using the old format.
+                db.execute('CREATE TABLE shrine_stats(raw_name TEXT)')
+                db.execute("INSERT INTO shrine_stats VALUES ('★祠《休息》 <color=#888888>(UID:172215552)</color>')")
+            with patch('shrine_details._aggregate',side_effect=RuntimeError('simulated failure')):
+                with self.assertRaises(RuntimeError): update(logs,state,out,20,True)
+            with connect(state/'analytics.sqlite3') as db:
+                self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='shrine_stats_v2'").fetchone())
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM shrine_stats').fetchone()[0],1)
+            self.assertEqual(json.loads(out.read_text()),d)
+            self.assertEqual(update(logs,state,out,20,True),0)
+            self.assertEqual(json.loads(out.read_text()),d)
+            with connect(state/'analytics.sqlite3') as db:
+                self.assertEqual([tuple(r) for r in db.execute('SELECT * FROM cursors ORDER BY path')],cursors)
+            write('items',ITEM_FIELDS,pending,part=2)
+            self.assertEqual(update(logs,state,out,20,True),1)
+            d=json.loads(out.read_text())
+            self.assertEqual(variant(d,'all','0:'+iron)[7:],[3,5,12])
+            self.assertEqual(variant(d,'installed','0:'+iron)[7:],[3,4,8])
+            self.assertEqual(d['pending'],0)
+            self.assertEqual(update(logs,state,out,20,True),0)
+            self.assertEqual(json.loads(out.read_text()),d)
+            with connect(state/'analytics.sqlite3') as db:
+                self.assertEqual(db.execute('SELECT SUM(unit_count) FROM valid_shrine_items WHERE shrine_name_jp=?',(iron,)).fetchone()[0],12)
+                self.assertIn('(UID:',db.execute('SELECT display_name FROM valid_shrine_items WHERE shrine_name_jp=?',(iron,)).fetchone()[0])
+                self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='shrine_stats'").fetchone())
+                from schema_v2 import summarize
+                summarize(db,logs,['zone_id'],None)
+                with (logs/'summary_export'/'summary_000001.csv').open(encoding='utf-8-sig',newline='') as f:
+                    r=next(r for r in csv.DictReader(f) if r['kind']=='shrine' and r['spell_id']=='0:'+iron)
+                self.assertEqual(r['total_units'],'12')
+
+    def test_shrine_normalization(self):
+        from shrine_details import normalize_shrine_name
+        name='★祠《休息》'
+        cases=[
+            (name+' <color=#888888>(UID:172215552)</color>',name),
+            ('<color=#FF0000><b>'+name+'</b></color> <color=#888888>(UID:999)</color>',name),
+            (name+' \\<color=#888888>(UID:123)\\</color>',name),
+            (name+' （UID：-42）',name),
+            (name+' (UID:7) (UID:8)',name),
+            ('<b>★祠《鉄の槌》</b> (UID:9)','★祠《鉄の槌》'),
+            ('★祠《金の槌》','★祠《金の槌》'),
+            ('祠《UID:12》','祠《UID:12》'),
+            ('祠 (UID:abc)','祠 (UID:abc)'),
+            ('(UID:172215552)',''),
+            (None,''),
+        ]
+        for raw,expected in cases:
+            with self.subTest(raw=raw): self.assertEqual(normalize_shrine_name(raw),expected)
+
 if __name__=='__main__': unittest.main()
